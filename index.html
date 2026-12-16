@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Рейтинг энергетиков</title>
+<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;600&family=Unbounded:wght@600;900&display=swap" rel="stylesheet">
+<style>
+:root{--blue:#2a16d9;--ink:#130a52;--volt:#e4ff32;--pink:#ff3d8b;--white:#fff}
+*{box-sizing:border-box;margin:0}
+body{background:var(--blue);color:var(--white);font:16px/1.5 "Golos Text",system-ui,sans-serif}
+.wrap{max-width:1040px;margin:auto;padding:20px 16px 60px}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+h1{font:900 clamp(44px,12vw,104px)/1 Unbounded,sans-serif;color:var(--volt);letter-spacing:-.03em;margin:28px 0 8px}
+button{font:600 15px "Golos Text",system-ui,sans-serif;border:2px solid var(--ink);border-radius:99px;padding:10px 18px;background:var(--white);color:var(--ink);cursor:pointer}
+button.main{background:var(--volt)}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+[hidden]{display:none!important}
+#add{margin-top:20px}
+#list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:18px;margin-top:28px}
+.card{background:var(--white);color:var(--ink);border-radius:24px;overflow:hidden;display:flex;flex-direction:column;overflow-wrap:anywhere}
+.pic{position:relative;height:250px;background:var(--volt);display:grid;place-items:center}
+.pic img{width:100%;height:100%;object-fit:contain;padding:12px}
+.score{position:absolute;right:12px;bottom:12px;background:var(--pink);color:var(--ink);font:900 30px Unbounded,sans-serif;border-radius:18px;padding:6px 14px}
+.charge{display:grid;grid-template-columns:repeat(10,1fr);gap:3px;padding:10px 16px 0}
+.charge i{height:8px;border-radius:4px;background:#dedbf3}
+.charge i.on{background:var(--blue)}
+.body{padding:12px 16px 16px}
+h2{font:600 19px/1.3 Unbounded,sans-serif}
+.flavor{font-weight:600;color:var(--blue)}
+.comment{margin-top:8px;white-space:pre-wrap}
+.tools{display:flex;gap:8px;margin-top:14px}
+#status{margin-top:28px}
+dialog{width:min(440px,94vw);max-height:92dvh;border:0;border-radius:24px;padding:20px;color:var(--ink)}
+dialog::backdrop{background:rgba(19,10,82,.75)}
+label{display:block;font-weight:600;margin-top:12px}
+input,textarea{width:100%;font:16px "Golos Text",system-ui,sans-serif;padding:10px;border:2px solid var(--ink);border-radius:12px}
+#preview{display:block;max-width:100%;height:180px;object-fit:contain;margin:10px auto 0}
+#hint,#error{color:#b3004b;margin-top:6px}
+.row{display:flex;gap:8px;margin-top:16px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <span>Рейтинг энергетиков</span>
+    <button id="auth">Войти</button>
+  </header>
+  <h1>Вайбик</h1>
+  <p></p>
+  <button id="add" class="main" hidden>Добавить энергетик</button>
+  <p id="status" role="status">Загружаю рейтинг…</p>
+  <main id="list"></main>
+</div>
+
+<dialog id="dlg">
+  <form id="form">
+    <h2 id="formTitle"></h2>
+    <label>Название <input name="name" required maxlength="80"></label>
+    <label>Вкус <input name="flavor" required maxlength="80"></label>
+    <label>Оценка от 1 до 10 <input name="rating" type="number" min="1" max="10" step="1" required inputmode="numeric"></label>
+    <label>Комментарий <textarea name="comment" rows="4" maxlength="1000"></textarea></label>
+    <label>Прямая ссылка на картинку <input name="image" type="url" required maxlength="1000" pattern="https://.*" placeholder="https://…"></label>
+    <img id="preview" alt="Предпросмотр картинки" hidden>
+    <p id="hint"></p>
+    <p id="error" role="alert"></p>
+    <div class="row">
+      <button id="save" class="main">Сохранить</button>
+      <button type="button" id="cancel">Отмена</button>
+    </div>
+  </form>
+</dialog>
+
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {getFirestore,collection,doc,addDoc,updateDoc,deleteDoc,onSnapshot,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+// Настройки Firebase и почты с правом редактирования
+const firebaseConfig = {
+  apiKey: "AIzaSyBtOY6eBpdIfVD3HZUxebLm5ZEZ1Bo4P_w",
+  authDomain: "energo-fc571.firebaseapp.com",
+  projectId: "energo-fc571",
+  storageBucket: "energo-fc571.firebasestorage.app",
+  messagingSenderId: "419262335049",
+  appId: "1:419262335049:web:4571d7b4908122e6ce5798"
+};
+const OWNER_EMAILS = ["glebopyx@gmail.com", "evgenpolodor@gmail.com"];
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const drinks = collection(db, "drinks");
+const $ = id => document.getElementById(id);
+const form = $("form"), preview = $("preview");
+let items = [], isOwner = false, editId = null;
+
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function button(text, onClick) {
+  const b = el("button", "", text);
+  b.onclick = onClick;
+  return b;
+}
+
+function render() {
+  $("list").replaceChildren(...items.map(d => {
+    const card = el("article", "card");
+    const pic = el("div", "pic");
+    const img = el("img");
+    img.src = d.image; img.alt = `${d.name}, ${d.flavor}`; img.loading = "lazy";
+    img.referrerPolicy = "no-referrer";
+    img.onerror = () => img.replaceWith("Картинка не загрузилась");
+    pic.append(img, el("span", "score", d.rating));
+    const charge = el("div", "charge");
+    charge.setAttribute("aria-label", `Оценка ${d.rating} из 10`);
+    for (let i = 1; i <= 10; i++) charge.append(el("i", i <= d.rating ? "on" : ""));
+    const body = el("div", "body");
+    body.append(el("h2", "", d.name), el("p", "flavor", d.flavor), el("p", "comment", d.comment));
+    if (isOwner) {
+      const tools = el("div", "tools");
+      tools.append(button("Изменить", () => openForm(d)), button("Удалить", e => remove(d, e.target)));
+      body.append(tools);
+    }
+    card.append(pic, charge, body);
+    return card;
+  }));
+  $("status").hidden = items.length > 0;
+  $("status").textContent = isOwner ? "Пока пусто. Добавь первую банку." : "Пока ни одной банки не оценено.";
+}
+
+onSnapshot(drinks, snap => {
+  items = snap.docs.map(s => ({id: s.id, ...s.data()}))
+    .sort((a, b) => b.rating - a.rating || a.name.localeCompare(b.name, "ru"));
+  render();
+}, () => {
+  $("status").hidden = false;
+  $("status").textContent = "Не удалось загрузить рейтинг. Проверь настройки Firebase и обнови страницу.";
+});
+
+onAuthStateChanged(auth, async user => {
+  isOwner = !!user && OWNER_EMAILS.includes(user.email);
+  if (user && !isOwner) { await signOut(auth); alert("Вход только для владельца. Список можно смотреть без входа."); return; }
+  $("auth").textContent = isOwner ? "Выйти" : "Войти";
+  $("add").hidden = !isOwner;
+  if (!isOwner) $("dlg").close();
+  render();
+});
+
+$("auth").onclick = async () => {
+  try {
+    if (auth.currentUser) await signOut(auth);
+    else await signInWithPopup(auth, new GoogleAuthProvider());
+  } catch (e) {
+    if (e.code !== "auth/popup-closed-by-user") alert("Не получилось войти: " + e.code);
+  }
+};
+
+function checkImage() {
+  const url = form.image.value.trim();
+  $("save").disabled = true;
+  preview.hidden = true;
+  preview.removeAttribute("src");
+  $("hint").textContent = "";
+  if (!url) return;
+  if (!url.startsWith("https://")) { $("hint").textContent = "Ссылка должна начинаться с https://"; return; }
+  $("hint").textContent = "Проверяю картинку…";
+  preview.referrerPolicy = "no-referrer";
+  preview.src = url;
+}
+preview.onload = () => { preview.hidden = false; $("save").disabled = false; $("hint").textContent = ""; };
+preview.onerror = () => { $("hint").textContent = "Картинка не открывается. Нужна прямая ссылка на сам файл."; };
+form.image.oninput = checkImage;
+
+function openForm(d) {
+  form.reset();
+  editId = d?.id ?? null;
+  if (d) for (const k of ["name","flavor","rating","comment","image"]) form.elements[k].value = d[k];
+  $("formTitle").textContent = d ? "Изменить энергетик" : "Новый энергетик";
+  $("error").textContent = "";
+  checkImage();
+  $("dlg").showModal();
+}
+$("add").onclick = () => openForm();
+$("cancel").onclick = () => $("dlg").close();
+
+form.onsubmit = async e => {
+  e.preventDefault();
+  const f = form.elements;
+  const data = {
+    name: f.namedItem("name").value.trim(),
+    flavor: f.namedItem("flavor").value.trim(),
+    rating: Number(f.namedItem("rating").value),
+    comment: f.namedItem("comment").value.trim(),
+    image: f.namedItem("image").value.trim(),
+    updatedAt: serverTimestamp()
+  };
+  if (!data.name || !data.flavor) { $("error").textContent = "Заполни название и вкус."; return; }
+  $("save").disabled = true;
+  try {
+    if (editId) await updateDoc(doc(db, "drinks", editId), data);
+    else await addDoc(drinks, data);
+    $("dlg").close();
+  } catch (err) {
+    $("error").textContent = "Не сохранилось: " + err.code;
+    $("save").disabled = false;
+  }
+};
+
+async function remove(d, btn) {
+  if (btn.dataset.sure !== "1") {
+    btn.dataset.sure = "1"; btn.textContent = "Точно удалить?";
+    setTimeout(() => { btn.dataset.sure = ""; btn.textContent = "Удалить"; }, 3000);
+    return;
+  }
+  try { await deleteDoc(doc(db, "drinks", d.id)); }
+  catch (err) { alert("Не удалось удалить: " + err.code); }
+}
+</script>
+</body>
+</html>
